@@ -1,0 +1,32 @@
+[project]
+name = "emoji-maker"
+version = "0.1.0"
+description = "Local-first Emoji Maker (FastAPI backend + minimal frontend)"
+requires-python = ">=3.14"
+
+dependencies = [
+  "fastapi>=0.95",
+  "uvicorn[standard]>=0.22",
+  "python-multipart>=0.0.6",
+  "aiofiles>=23.1",
+  "pillow>=10.0",
+  "rembg[cpu]>=2.0",
+  "numpy>=1.26",
+  "opencv-python>=4.8"
+]
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+line-length = 88
+extend-select = ["E", "F", "W", "C90"]
+exclude = [".git", "__pycache__", "models", "data"]
+
+[project.optional-dependencies]
+dev = [
+  "ruff>=0.12",
+  "pytest>=7.4",
+  "pre-commit>=3.4",
+]

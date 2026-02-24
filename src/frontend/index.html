@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Emoji Maker</title>
+    <style>
+      body { font-family: system-ui, sans-serif; padding: 2rem; }
+      #drop { border: 2px dashed #888; padding: 2rem; text-align:center }
+      img { max-width: 200px; margin-top: 1rem }
+    </style>
+  </head>
+  <body>
+    <h1>Emoji Maker</h1>
+    <div id="drop">Drop an image file here or click to select
+      <input id="file" type="file" style="display:none" accept="image/*" />
+    </div>
+    <div id="result"></div>
+
+    <script>
+      const drop = document.getElementById('drop');
+      const fileInput = document.getElementById('file');
+      const result = document.getElementById('result');
+
+      drop.addEventListener('click', () => fileInput.click());
+      drop.addEventListener('dragover', e => { e.preventDefault(); drop.style.borderColor='#333' });
+      drop.addEventListener('dragleave', e => { drop.style.borderColor='#888' });
+      drop.addEventListener('drop', async (e) => { e.preventDefault(); drop.style.borderColor='#888'; handleFiles(e.dataTransfer.files) });
+      fileInput.addEventListener('change', (e)=> handleFiles(e.target.files));
+
+      async function handleFiles(files){
+        const f = files[0];
+        if(!f) return;
+        const fd = new FormData();
+        fd.append('file', f);
+        // Send to background removal endpoint and display returned PNG
+        const res = await fetch('/api/remove-bg', { method: 'POST', body: fd });
+        if (!res.ok) {
+          const err = await res.json().catch(()=>({error:'unknown'}));
+          result.innerHTML = `<p>Error: ${err.error || res.statusText}</p>`;
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        result.innerHTML = `<p>Processed: ${f.name}</p><img src="${url}" />`;
+      }
+    </script>
+  </body>
+</html>

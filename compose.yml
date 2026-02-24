@@ -1,0 +1,15 @@
+
+services:
+  app:
+    build: .
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./src:/app/src:rw
+    ports:
+      - "3333:3000"
+    develop:
+      watch:
+        - target: /app/src
+          path: ./src
+          action: restart
