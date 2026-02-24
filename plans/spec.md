@@ -52,6 +52,9 @@ This document outlines milestones, features, and acceptance criteria for the Emo
 
 ## Technical considerations
 
+- Runtime & Python
+  - Target Python 3.14 for development and production runtime.
+
 - Model choices
   - Keep models small and optionally server-hosted to avoid heavy client requirements.
   - Investigate quantized LLMs (e.g., 4-bit) for on-device prompt generation with `llama.cpp` or similar runtimes.
@@ -74,3 +77,55 @@ This document outlines milestones, features, and acceptance criteria for the Emo
 
 ---
 _Tick the checkboxes above as you complete items. If you'd like, I can break any checklist item into a detailed implementation plan and start implementing the first sprint._
+
+## Model acquisition & download instructions
+
+Below are recommended model sources, typical filenames to place in `models/`, and quick commands to download or prepare them. Note: many models (Stable Diffusion, Llama 2) require accepting licenses on Hugging Face before download.
+
+- Background removal
+  - U2-Net (general matting): <https://github.com/xuebinqin/U-2-Net> — checkpoint: `u2net.pth` (~50–200 MiB). Follow repo README for download link.
+  - MODNet (portrait matting): <https://github.com/ZHKKKe/MODNet> — checkpoint per repo (small).
+  - Segment Anything (SAM, optional): <https://github.com/facebookresearch/segment-anything> — use ViT-B checkpoint for a smaller model (~1–1.5 GiB).
+
+- Image generation (Stable Diffusion)
+  - Recommended: Stable Diffusion v1.5 (runwayml/stable-diffusion-v1-5) on Hugging Face: <https://huggingface.co/runwayml/stable-diffusion-v1-5>
+  - Typical files to put in `models/stable-diffusion/`: `model.safetensors` (or `model.ckpt`), `vae.safetensors`, `text_encoder/`, `tokenizer/` (total ~4–8 GiB depending on format).
+
+- Prompt-generation LLMs (text)
+  - Llama 2 7B (good balance) — HF id: `meta-llama/Llama-2-7b-hf` (accept license). FP16 is large; prefer ggml-quantized versions for local use.
+  - Smaller alternatives: Llama-family 3B or 1.3B, or `gpt4all` community bundles (ggml) for easy local use.
+  - Typical ggml filenames: `llama-2-7b-q4_0.bin` or `gpt4all-lora-q4.bin` placed in `models/llm/` (~3–6 GiB for quantized 7B; smaller for 3B/1.3B).
+
+- Quantized LLM tooling
+  - `llama.cpp`: <https://github.com/ggerganov/llama.cpp> — conversion tools and runtimes for ggml formats.
+  - `llama-cpp-python` for Python bindings to run ggml models easily.
+
+Quick Hugging Face CLI steps
+
+1. Install and login:
+
+```bash
+pip install huggingface_hub
+huggingface-cli login
+```
+
+1. Create `models/` and download (example for SD repo, requires HF account + license acceptance):
+
+```bash
+mkdir -p models/stable-diffusion
+cd models/stable-diffusion
+git lfs install
+git clone https://huggingface.co/runwayml/stable-diffusion-v1-5 .
+```
+
+1. For ggml LLMs, either download community ggml files from HF (search for `ggml` builds) or convert an HF fp16 checkpoint to ggml using `llama.cpp` conversion tools.
+
+Automation option
+
+- I can add `scripts/download_models.sh` to automate HF login checks and download the exact model files you choose (I will not include credentials). Tell me which SD variant and which LLM size you want targeted (recommended: `runwayml/stable-diffusion-v1-5` + `llama-2-7b` quantized), and I will scaffold the script.
+
+Licensing & storage notes
+
+- Many model checkpoints require agreeing to licenses on Hugging Face — ensure you accept them before automated scripts attempt downloads.  
+- Prefer `safetensors` when available.  
+- Keep model files in `models/` (add to `.gitignore`) and ensure you have sufficient disk (30–60 GiB recommended for development with SD + LLMs).
