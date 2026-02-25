@@ -1,14 +1,12 @@
+import hashlib
 import io
+import json
 from pathlib import Path
 from typing import Any, Optional
 
 import rembg
 from fastapi import Depends, FastAPI, File, UploadFile
-from fastapi.responses import (
-    HTMLResponse,
-    JSONResponse,
-    StreamingResponse,
-)
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from PIL import Image
 from rembg import remove
 from rembg.sessions.base import BaseSession
@@ -19,8 +17,10 @@ app = FastAPI(title="Emoji Maker API")
 BASE = Path.cwd()
 UPLOAD_DIR = BASE / "data"
 UPLOAD_DIR.mkdir(exist_ok=True)
+PROCESSED_DIR = UPLOAD_DIR / "processed"
+PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
-MODEL_SESSION = None
+MODEL_SESSION: Optional[BaseSession] = None
 
 
 def get_bg_remover_session() -> BaseSession:
@@ -36,6 +36,13 @@ def index():
     return HTMLResponse(content=html)
 
 
+def _make_cache_key(data_bytes: bytes, opts: dict[str, Any]) -> str:
+    h = hashlib.sha256()
+    h.update(data_bytes)
+    h.update(json.dumps(opts, sort_keys=True, default=str).encode())
+    return h.hexdigest()
+
+
 @app.post("/api/remove-bg")
 async def remove_bg(
     file: UploadFile = File(...),
@@ -46,11 +53,15 @@ async def remove_bg(
     only_mask: Optional[bool] = None,
     bg_remover_session: BaseSession = Depends(get_bg_remover_session),
 ):
-    """Remove background using rembg (U2-Net). Improvements:
-    - runs removal in a threadpool so ASGI event loop isn't blocked
-    - caches processed outputs by content+options
-    - resizes very large images before processing to save memory
-    - accepts common rembg options as query params
+    """Remove background using rembg (U2-Net).
+
+    Behavior:
+    - Accepts uploaded image, verifies it's valid
+    - Downscales very large images to save memory
+    - Uses a shared rembg session
+    - Runs removal in a threadpool
+    - Caches processed PNGs under `data/processed/` using a deterministic key
+    - Returns a `FileResponse` pointing to the cached PNG
     """
     data = await file.read()
 
@@ -59,31 +70,55 @@ async def remove_bg(
     except Exception:
         return JSONResponse({"error": "invalid image"}, status_code=400)
 
-    # assemble options passed to rembg
-    options: dict[str, Any] = {"session": bg_remover_session}
+    # Resize huge images to avoid excessive memory usage
+    max_dim = 2048
+    if max(img.width, img.height) > max_dim:
+        ratio = max_dim / max(img.width, img.height)
+        new_size = (int(img.width * ratio), int(img.height * ratio))
+        img = img.resize(new_size, Image.Resampling.LANCZOS)
+
+    # assemble options for rembg
+    options: dict[str, Any] = {
+        "session": bg_remover_session,
+        # "force_return_bytes": True,
+    }
     if alpha_matting is not None:
-        options |= dict(alpha_matting=alpha_matting)
+        options["alpha_matting"] = bool(alpha_matting)
     if alpha_matting_foreground_threshold is not None:
-        options |= dict(
-            alpha_matting_foreground_threshold=int(alpha_matting_foreground_threshold)
+        options["alpha_matting_foreground_threshold"] = int(
+            alpha_matting_foreground_threshold
         )
     if alpha_matting_background_threshold is not None:
-        options |= dict(
-            alpha_matting_background_threshold=int(alpha_matting_background_threshold)
+        options["alpha_matting_background_threshold"] = int(
+            alpha_matting_background_threshold
         )
     if alpha_matting_erode_size is not None:
-        options |= dict(alpha_matting_erode_size=int(alpha_matting_erode_size))
+        options["alpha_matting_erode_size"] = int(alpha_matting_erode_size)
     if only_mask is not None:
-        options |= dict(only_mask=only_mask)
+        options["only_mask"] = bool(only_mask)
+
+    # caching key based on original bytes and options
+    cache_key = _make_cache_key(data, options)
+    cached_path = PROCESSED_DIR / f"{cache_key}.png"
+    if cached_path.exists():
+        return FileResponse(path=str(cached_path), media_type="image/png")
 
     try:
         out = await run_in_threadpool(remove, img, **options)
     except Exception as e:
-        return JSONResponse({"error": f"processing failed: {str(e)}"}, status_code=500)
+        return JSONResponse({"error": f"processing failed: {e}"}, status_code=500)
 
-    assert isinstance(out, Image.Image)
-    buf = io.BytesIO()
-    out.save(buf, format="PNG")
-    buf.seek(0)
+    if not isinstance(out, (Image.Image)):
+        return JSONResponse(
+            {"error": "rembg returned unsupported type"}, status_code=500
+        )
 
-    return StreamingResponse(buf, media_type="image/png")
+    try:
+        with cached_path.open("wb") as fh:
+            out.save(fh, format="PNG")
+    except Exception as e:
+        return JSONResponse(
+            {"error": f"failed to write cache file: {e}"}, status_code=500
+        )
+
+    return FileResponse(path=str(cached_path), media_type="image/png")
