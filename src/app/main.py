@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import rembg
 from fastapi import Depends, FastAPI, File, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from PIL import Image
 from rembg import remove
 from rembg.sessions.base import BaseSession
@@ -14,11 +14,10 @@ from starlette.concurrency import run_in_threadpool
 
 app = FastAPI(title="Emoji Maker API")
 
-BASE = Path.cwd()
-UPLOAD_DIR = BASE / "data"
-UPLOAD_DIR.mkdir(exist_ok=True)
-PROCESSED_DIR = UPLOAD_DIR / "processed"
+ROOT = Path(__file__).parent.parent
+PROCESSED_DIR = ROOT / "data" / "processed"
 PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+
 
 MODEL_SESSION: Optional[BaseSession] = None
 
@@ -32,7 +31,7 @@ def get_bg_remover_session() -> BaseSession:
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    html = (BASE / "src" / "frontend" / "index.html").read_text(encoding="utf-8")
+    html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
     return HTMLResponse(content=html)
 
 
@@ -101,7 +100,7 @@ async def remove_bg(
     cache_key = _make_cache_key(data, options)
     cached_path = PROCESSED_DIR / f"{cache_key}.png"
     if cached_path.exists():
-        return FileResponse(path=str(cached_path), media_type="image/png")
+        return StreamingResponse(cached_path.open("rb"), media_type="image/png")
 
     try:
         out = await run_in_threadpool(remove, img, **options)
@@ -114,11 +113,16 @@ async def remove_bg(
         )
 
     try:
+        buf = io.BytesIO()
+        out.save(buf, format="PNG")
+        buf.seek(0)
         with cached_path.open("wb") as fh:
-            out.save(fh, format="PNG")
+            fh.write(buf.getbuffer())
     except Exception as e:
         return JSONResponse(
             {"error": f"failed to write cache file: {e}"}, status_code=500
         )
 
-    return FileResponse(path=str(cached_path), media_type="image/png")
+    # return the image as a stream from memory
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="image/png")
